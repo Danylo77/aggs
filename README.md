@@ -1,31 +1,32 @@
-# Adaptive Geospatial Simplifier
+# Адаптивний геопросторовий спрощувач (Adaptive Geospatial Simplifier)
 
-Scala/JTS library that simplifies WKT geometries with **locally varying tolerances**. Each line or
-ring gets a per-vertex tolerance derived from box-counting fractal estimates and local geometric
-features: simpler sections are simplified more aggressively, complex sections are preserved.
+Бібліотека на Scala/JTS для спрощення геометричних об'єктів у форматі WKT із використанням локально змінних допусків. Для кожної лінії або кільця визначається окремий допуск для кожної вершини на основі фрактальних оцінок методом підрахунку комірок (Box-Counting) та локальних геометричних характеристик. Ділянки з простішою геометрією спрощуються інтенсивніше, тоді як складні ділянки зберігають більше деталей.
 
-Whether this improves on standard Douglas–Peucker is a research hypothesis that has not been
-evaluated yet.
+Чи забезпечує такий підхід кращі результати порівняно зі стандартним алгоритмом Дугласа — Пекера (Douglas–Peucker), є дослідницькою гіпотезою, яку необхідно оцінювати експериментально.
 
-## Requirements and build
+## Вимоги та збирання проєкту
 
-JDK 11+, Maven 3.6+. Scala 2.13.12 and JTS 1.19.0 are pulled by Maven.
+- JDK 11 або новіша версія.
+- Maven 3.6 або новіша версія.
+- Scala 2.13.12 та JTS 1.19.0 підключаються автоматично через Maven.
+
+Збирання проєкту:
 
 ```bash
 mvn clean package
 ```
 
-## Tests
+## Тестування
+
+Запуск тестів:
 
 ```bash
 mvn test
 ```
 
-The Stage 2 suite covers the public WKT contract, supported and invalid geometry types, percentages,
-empty/degenerate/duplicate inputs, structure and validity, adaptive-DP invariants, box-counting and
-feature fallbacks, retry/fallback behavior, concurrency, and all records in `wkt_extmples.txt`.
+Набір тестів Stage 2 охоплює публічний контракт WKT, підтримувані та непідтримувані типи геометрії, значення відсотків спрощення, порожні, вироджені геометрії та геометрії з дубльованими точками, структурну коректність і валідність, інваріанти адаптивного алгоритму Дугласа — Пекера, резервні механізми для підрахунку комірок і геометричних характеристик, поведінку повторних спроб і резервного повернення, паралельне виконання, а також усі записи з файлу `wkt_extmples.txt`.
 
-## Usage
+## Використання
 
 ```scala
 import com.adaptive.simplifier.AdaptiveSimplifier
@@ -36,71 +37,119 @@ val simplifiedWkt: String = AdaptiveSimplifier.simplify(
 )
 ```
 
-`AdaptiveSimplifier.simplifyWithReport(wkt, percent)` returns the same WKT plus optional diagnostics
-(vertex counts, achieved reduction, threshold, attempts, fallback flag, box-counting coverage).
+Метод `AdaptiveSimplifier.simplifyWithReport(wkt, percent)` повертає той самий WKT, а також додаткову діагностичну інформацію (кількість вершин, фактично досягнутий відсоток спрощення, порогове значення, кількість спроб, ознаку використання резервного механізму та покриття оцінками методом підрахунку комірок).
 
-## Behavior contract
+## Контракт поведінки
 
-| Input | Behavior |
+| Вхідні дані | Поведінка |
 |---|---|
-| `LINESTRING`, `MULTILINESTRING`, `POLYGON`, `MULTIPOLYGON` | simplified |
-| `POINT`, `MULTIPOINT`, `GEOMETRYCOLLECTION`, `LINEARRING` | `UnsupportedGeometryTypeException` (nothing meaningful to simplify / mixed structure) |
-| null, blank, malformed WKT, unclosed ring | `InvalidWktException` |
-| JTS-invalid input (e.g. self-intersecting polygon), non-finite coordinates, or a coordinate extent outside the numerically safe distance range | `InvalidGeometryException`; no automatic repair |
-| percent NaN, infinite, outside `[0, 100]` | `InvalidReductionPercentException` |
-| empty geometry (`LINESTRING EMPTY`, ...) | returned as empty WKT |
-| percent `0` | input returned unchanged |
-| no valid candidate after retries | input returned unchanged (fallback) |
+| `LINESTRING`, `MULTILINESTRING`, `POLYGON`, `MULTIPOLYGON` | Спрощуються |
+| `POINT`, `MULTIPOINT`, `GEOMETRYCOLLECTION`, `LINEARRING` | Викидається `UnsupportedGeometryTypeException` (відсутня геометрія, яку можна змістовно спростити, або структура є змішаною) |
+| `null`, порожній рядок, некоректний WKT, незамкнене кільце | Викидається `InvalidWktException` |
+| Невалідна за правилами JTS геометрія (наприклад, самоперетинний полігон), нескінченні або невизначені координати, або координати поза чисельно безпечним діапазоном відстаней | Викидається `InvalidGeometryException`; автоматичне виправлення не виконується |
+| `NaN`, нескінченне значення або значення поза діапазоном `[0, 100]` для відсотка спрощення | Викидається `InvalidReductionPercentException` |
+| Порожня геометрія (`LINESTRING EMPTY` тощо) | Повертається у вигляді порожнього WKT |
+| Відсоток спрощення `0` | Вхідні дані повертаються без змін |
+| Не вдалося знайти коректний результат після повторних спроб | Вхідна геометрія повертається без змін (резервний механізм) |
 
-All exceptions extend `SimplificationInputException` (an `IllegalArgumentException`).
+Усі винятки успадковуються від `SimplificationInputException`, який, своєю чергою, є підкласом `IllegalArgumentException`.
 
-- **Units:** WKT carries no CRS. All distances are planar, in input coordinate units. No geodesic
-  calculation or CRS transformation is performed.
-- **Output:** 2D WKT. Z/M ordinates are not written.
-- **Structure:** endpoints of lines, ring closure, every ring and hole, and every component are kept.
-  Output vertices are a subset of the input vertices (no new coordinates are created).
-- **Duplicates:** consecutive duplicate points are removed. They count toward the reduction.
-- **Minimal parts:** 2-point lines and triangle rings are kept as-is. Rings never go below a triangle.
-- **The target is approximate.** Mandatory vertices and validity retries can make the achieved
-  reduction lower than requested. Score ties can make it slightly higher.
+**Одиниці вимірювання:** WKT не містить інформації про систему координат (CRS). Усі відстані обчислюються на площині в одиницях вхідних координат. Геодезичні обчислення та трансформація систем координат не виконуються.
 
-## Algorithm
+**Вихідні дані:** двовимірний WKT. Координати Z/M не записуються.
 
-1. **Decomposition** (`GeometryParts`): the geometry is split into lines, shells, and holes, then
-   rebuilt in the same order.
-2. **Local features** (`ComplexityAnalyzer`), all dimensionless in `[0, 1]`:
-   - turning angle `(π − interior angle) / π`
-   - local deviation `2·maxDist / pathLength` within a ±2-vertex window
-   - relative vertex density `r/(1+r)`, where `r = mean segment / local mean segment`
-3. **Box-counting** (`BoxCounting`): on overlapping 16-segment windows (cyclic on rings), grids of size `L/2^j` count the
-   cells touched by the segments. `D` is the log-log regression slope. Scales finer than half the
-   mean segment length are excluded. The estimate is discarded when there are fewer than 8
-   segments, fewer than 3 scales, or R² < 0.8. **Fallback:** where no reliable estimate exists, the
-   fractal term is dropped and the feature weights are renormalized.
-4. **Tolerance field** (`ToleranceModel`): score `c_i` (weighted mean, with weights angle 0.35,
-   deviation 0.30, fractal 0.25, density 0.10) maps to the multiplier `m_i = 4^(1 − 2c_i)`, a value
-   in `[0.25, 4]`. The multiplier is smoothed in log space over ±2 vertices, so tolerances change
-   gradually and there are no seams between sections.
-5. **Variable-tolerance Douglas–Peucker** (`VariableToleranceDP`): spans split on the maximum of
-   `dist_i / m_i`. At global threshold `t`, every removed vertex lies within its local tolerance
-   `t·m_i` of the output segment that replaces it. Kept sets are nested in `t`, so one pass yields a
-   per-vertex significance. Lines anchor both endpoints. Rings anchor three spread vertices.
-6. **Percent → threshold** (`AdaptiveEngine`): vertices of the whole geometry are ranked by
-   significance. The complete equal-significance group whose cumulative count is nearest
-   `R ≈ N·p/100` is selected; groups are never split because that would break the local error bound.
-   Consequently the achieved percentage can differ from the target, especially for large ties.
-7. **Validation and retries** (`GeometryValidator`): a candidate must be JTS-valid and keep its type,
-   component count, and hole count. Lineal input that was simple must stay simple. On failure the
-   removal count snaps to a strictly smaller complete threshold group near `R·0.7^k`; the last of at
-   most 8 attempts performs no ranked removals. If even that cleaned candidate fails, the original
-   geometry is returned.
+**Структура:** кінцеві точки ліній, замикання кілець, усі кільця та внутрішні контури (отвори), а також усі компоненти геометрії зберігаються. Вихідні вершини є підмножиною вхідних — нові координати не створюються.
 
-## Stage 3 comparison and benchmarking
+**Дублікати:** послідовні дубльовані точки видаляються. Вони враховуються під час обчислення відсотка спрощення.
 
-The benchmark module is separate from `AdaptiveSimplifier`; it calls the existing public adaptive API
-and JTS `DouglasPeuckerSimplifier` without changing either algorithm.
+**Мінімальні частини:** лінії з двох точок і трикутні кільця залишаються без змін. Кільця ніколи не спрощуються до менш ніж трьох вершин.
 
-### Single comparison
+**Цільове значення:** відсоток спрощення є приблизним. Обов'язкові для збереження вершини та повторні перевірки валідності можуть призвести до меншого фактичного спрощення, ніж запитувалося. Однакові оцінки значущості вершин можуть призвести до незначного перевищення цільового відсотка.
+
+## Алгоритм
+
+### Декомпозиція (GeometryParts)
+
+Геометрія розділяється на лінії, зовнішні контури полігонів та внутрішні контури (отвори), після чого відновлюється в початковому порядку.
+
+### Локальні геометричні характеристики (ComplexityAnalyzer)
+
+Усі характеристики є безрозмірними та нормалізуються до діапазону `[0, 1]`:
+
+- **Кут повороту:** `(π − внутрішній кут) / π`.
+- **Локальне відхилення:** `2·maxDist / pathLength` у вікні, що охоплює ±2 вершини.
+- **Відносна щільність вершин:** `r/(1+r)`, де `r` — відношення середньої довжини сегмента до локальної середньої довжини сегмента.
+
+### Підрахунок комірок (BoxCounting)
+
+Для перекривних вікон із 16 сегментів (циклічних для кілець) використовуються сітки розміром `L/2^j`, у яких підраховується кількість комірок, яких торкаються сегменти.
+
+Параметр `D` визначається як кутовий коефіцієнт логарифмічної регресії. Масштаби, менші за половину середньої довжини сегмента, виключаються.
+
+Оцінка відкидається, якщо:
+- кількість сегментів менша за 8;
+- кількість масштабів менша за 3;
+- коефіцієнт детермінації `R² < 0.8`.
+
+Якщо надійна оцінка відсутня, фрактальна складова виключається, а ваги інших характеристик нормалізуються повторно.
+
+### Поле допусків (ToleranceModel)
+
+Оцінка складності `c_i` обчислюється як зважене середнє з такими вагами:
+
+- кут повороту — `0.35`;
+- локальне відхилення — `0.30`;
+- фрактальна характеристика — `0.25`;
+- щільність вершин — `0.10`.
+
+На основі цієї оцінки визначається множник:
+
+`m_i = 4^(1 − 2c_i)`
+
+Його значення перебуває в діапазоні `[0.25, 4]`.
+
+Множник згладжується в логарифмічному просторі у вікні ±2 вершини. Це забезпечує поступову зміну допусків та відсутність різких переходів між ділянками.
+
+### Алгоритм Дугласа — Пекера зі змінним допуском (VariableToleranceDP)
+
+Інтервали розділяються за вершиною з максимальним значенням `dist_i / m_i`.
+
+Для глобального порогового значення `t` кожна видалена вершина перебуває в межах свого локального допуску `t·m_i` від вихідного сегмента, який її замінює.
+
+Набори збережених вершин є вкладеними за значенням `t`, тому одного проходу достатньо для визначення значущості кожної вершини.
+
+Для ліній обов'язково зберігаються обидві кінцеві точки. Для кілець — три рівномірно розподілені опорні вершини.
+
+### Перетворення відсотка на порогове значення (AdaptiveEngine)
+
+Вершини всієї геометрії ранжуються за значущістю.
+
+Вибирається повна група вершин з однаковою значущістю, кількість яких найближча до цільового значення `R ≈ N·p/100`.
+
+Групи з однаковою значущістю ніколи не розділяються, оскільки це порушило б локальну межу похибки.
+
+Тому фактичний відсоток спрощення може відрізнятися від цільового, особливо за наявності великих груп вершин з однаковою оцінкою.
+
+### Перевірка валідності та повторні спроби (GeometryValidator)
+
+Кандидат на результат спрощення повинен:
+- бути валідним за правилами JTS;
+- зберігати початковий тип геометрії;
+- зберігати кількість компонентів;
+- зберігати кількість внутрішніх контурів (отворів);
+- зберігати простоту початкової лінійної геометрії, якщо вона була простою.
+
+У разі невдачі кількість видалених вершин зменшується до наступної меншої повної групи порогових значень поблизу `R·0.7^k`.
+
+Виконується не більше 8 спроб. Під час останньої спроби видалення вершин на основі ранжування не виконується.
+
+Якщо навіть після цього очищений результат залишається невалідним, повертається початкова геометрія.
+
+## Порівняння та тестування продуктивності (Stage 3)
+
+Модуль тестування продуктивності є окремим від `AdaptiveSimplifier`. Він використовує наявний публічний API адаптивного алгоритму та `JTS DouglasPeuckerSimplifier`, не змінюючи реалізацію жодного з алгоритмів.
+
+### Порівняння однієї геометрії
 
 ```scala
 import com.adaptive.simplifier.benchmark.{BenchmarkConfig, SimplificationBenchmark}
@@ -112,23 +161,36 @@ val report = SimplificationBenchmark.compare(
 )
 ```
 
-From PowerShell:
+Запуск із PowerShell:
 
 ```powershell
 mvn -q exec:java "-Dexec.mainClass=com.adaptive.simplifier.benchmark.BenchmarkCli" `
   "-Dexec.args=single 40 LINESTRING (0 0, 1 0.2, 2 0, 3 1, 4 0.5, 5 0)"
 ```
 
-The `single` command prints the complete aligned comparison table automatically: vertex counts,
-rate matching, JTS Hausdorff distance, deterministic bidirectional sampled mean deviation, length and
-polygon area distortion, symmetric-difference area, reliable removed-vertex deviation, structural
-checks, runtimes, warnings, and a per-metric interpretation. Unavailable values are printed as `N/A`.
-Distances and lengths are labeled as input coordinate units and areas as square input coordinate units.
-No overall winner is inferred from the table.
+Команда `single` автоматично виводить повну порівняльну таблицю з вирівняними результатами, яка містить:
 
-The report object contains original/adaptive/DP metrics and WKT, achieved reductions, runtimes, selected DP
-tolerance, adaptive retry/fallback diagnostics, errors, and a `matched` flag. For point-level inspection
-without comparing WKT text, project an existing report to ordered JTS points:
+- кількість вершин;
+- відповідність фактичних відсотків спрощення;
+- відстань Гаусдорфа за JTS;
+- детерміноване середнє двонапрямлене вибіркове геометричне відхилення;
+- спотворення довжини та площі полігонів;
+- площу симетричної різниці;
+- надійне відхилення видалених вершин;
+- структурні перевірки;
+- час виконання;
+- попередження;
+- інтерпретацію кожної метрики.
+
+Недоступні значення позначаються як `N/A`.
+
+Відстані та довжини вказуються в одиницях вхідних координат, а площі — у квадратних одиницях вхідних координат.
+
+За результатами таблиці автоматично не визначається загальний переможець.
+
+Об'єкт звіту містить метрики та WKT початкової, адаптивно спрощеної геометрії та результату Douglas–Peucker, фактичні відсотки спрощення, час виконання, вибране порогове значення DP, діагностику повторних спроб і резервного механізму адаптивного алгоритму, помилки та ознаку відповідності результатів (`matched`).
+
+Для аналізу окремих точок без текстового порівняння WKT можна перетворити наявний звіт на впорядковані точки JTS:
 
 ```scala
 val points = SimplificationBenchmark.pointSequences(report)
@@ -138,62 +200,81 @@ points.foreach { p =>
 }
 ```
 
-The returned `ComparisonPointSequences` contains flattened `Seq[Point]` values in component,
-shell, and hole order, including ring-closing occurrences. Equal point sequences are possible and
-legitimate; `matched` means similar achieved reduction, not identical retained points. Use the
-geometry metrics—not point equality alone—to evaluate quality.
+Повернений об'єкт `ComparisonPointSequences` містить сплощені послідовності `Seq[Point]` у порядку компонентів, зовнішніх контурів та внутрішніх контурів, включно з повторними координатами замикання кілець.
 
-### Fair reduction matching
+Однакові послідовності точок є можливими та цілком допустимими. Параметр `matched` означає близькість фактичних відсотків спрощення, а не ідентичність збережених вершин.
 
-The primary comparison runs the adaptive API first. Because its target is approximate, the DP search
-uses the **adaptive achieved reduction** as its effective goal. It evaluates tolerance zero and a
-bounded maximum (the envelope diagonal by default). The configured probe budget (30 by default) is
-split between guided bisection, linear/logarithmic probes over the entire range, and local refinement
-around the best candidate. All evaluated candidates remain eligible, so polygon vertex-count reversals
-do not cause a whole tolerance region to be permanently discarded.
-The candidate among all evaluated tolerances with the closest achieved reduction is selected; a tie
-uses the smaller tolerance. `BenchmarkConfig` controls iteration count, an optional absolute maximum
-tolerance, numerical stopping epsilon, and the accepted reduction-rate difference.
+Для оцінювання якості слід використовувати геометричні метрики, а не лише порівняння точок.
 
-Vertex counts are discrete, and JTS polygon validity handling can introduce plateaus or jumps. Thus an
-exact match is not promised. `matched` is true only when the absolute adaptive-vs-DP achieved reduction
-difference is at most `reductionMatchTolerancePercent` (2 percentage points by default), neither
-algorithm failed, and the adaptive method did not fall back to the original. Unmatched or fallback
-rows retain all measurements but should not be interpreted as a direct quality comparison.
+### Забезпечення однакового рівня спрощення
 
-`runtime_ms` measures one execution at the selected tolerance for DP and one public API execution for
-the adaptive algorithm. `tolerance_search_runtime_ms` separately records the entire DP search cost.
-These simple wall-clock measurements are diagnostic, not controlled JVM microbenchmarks.
+Основне порівняння спочатку виконує адаптивний алгоритм. Оскільки його цільовий відсоток є приблизним, пошук порогового значення для Douglas–Peucker використовує фактично досягнутий адаптивним алгоритмом відсоток спрощення як цільове значення.
 
-### Batch benchmark
+Алгоритм DP перевіряє нульове порогове значення та обмежене максимальне значення (за замовчуванням — діагональ охоплювального прямокутника геометрії).
 
-The input format is one WKT geometry per nonblank line. Default targets are 10, 25, 40, 50, 70, and 90%.
+Бюджет перевірок (за замовчуванням 30) розподіляється між:
+- керованим бінарним пошуком;
+- лінійними та логарифмічними перевірками в усьому діапазоні;
+- локальним уточненням поблизу найкращого кандидата.
+
+Усі перевірені кандидати залишаються доступними для вибору. Це запобігає втраті цілих діапазонів порогових значень у випадках, коли кількість вершин полігона змінюється нелінійно.
+
+Серед усіх перевірених порогових значень вибирається те, для якого фактичний відсоток спрощення найближчий до цільового. У разі однакової різниці перевага надається меншому пороговому значенню.
+
+`BenchmarkConfig` дозволяє налаштовувати кількість ітерацій, необов'язкове абсолютне максимальне порогове значення, чисельну точність зупинки та допустиму різницю між відсотками спрощення.
+
+Кількість вершин є дискретною величиною, а механізми перевірки валідності полігонів у JTS можуть створювати плато або стрибки результатів. Тому точний збіг не гарантується.
+
+Значення `matched` дорівнює `true` лише за одночасного виконання таких умов:
+- абсолютна різниця фактичних відсотків спрощення адаптивного алгоритму та DP не перевищує `reductionMatchTolerancePercent` (за замовчуванням — 2 відсоткові пункти);
+- обидва алгоритми завершилися без помилок;
+- адаптивний алгоритм не повернув початкову геометрію через резервний механізм.
+
+Результати без відповідності (`unmatched`) або з використанням резервного механізму зберігають усі вимірювання, але не повинні інтерпретуватися як пряме порівняння якості алгоритмів.
+
+Параметр `runtime_ms` вимірює час одного виконання DP із вибраним пороговим значенням та одного виконання адаптивного алгоритму через публічний API.
+
+Параметр `tolerance_search_runtime_ms` окремо фіксує повну вартість пошуку порогового значення для DP.
+
+Ці прості вимірювання реального часу призначені для діагностики та не є контрольованими мікротестами продуктивності JVM.
+
+### Пакетне тестування (Batch benchmark)
+
+Вхідний формат — одна геометрія WKT на кожному непорожньому рядку.
+
+За замовчуванням використовуються такі цільові відсотки спрощення: `10`, `25`, `40`, `50`, `70` та `90`.
 
 ```powershell
 mvn -q exec:java "-Dexec.mainClass=com.adaptive.simplifier.benchmark.BenchmarkCli" `
   "-Dexec.args=batch wkt_examples.txt benchmark-results 10,25,40,50,70,90"
 ```
 
-A small deterministic input is included as `benchmark_examples.wkt`:
+Невеликий детермінований набір тестових даних міститься у файлі `benchmark_examples.wkt`:
 
 ```powershell
 mvn -q exec:java "-Dexec.mainClass=com.adaptive.simplifier.benchmark.BenchmarkCli" `
   "-Dexec.args=batch benchmark_examples.wkt benchmark-example-results 40"
 ```
 
-The runner continues after malformed, unsupported, or invalid records and writes their errors. Stable
-IDs combine the one-based input position with the first 12 hexadecimal SHA-256 digits of the WKT.
-It creates:
+Обробка продовжується навіть у разі виявлення некоректних, непідтримуваних або невалідних записів. Відповідні помилки записуються у вихідні файли.
 
-- `algorithm_metrics.csv`: one row per input, target, and algorithm (`original`, `adaptive`,
-  `douglas_peucker`); non-applicable values are `N/A`. Adaptive attempts, fallback, and rejected
-  candidates are retained.
-- `paired_comparisons.csv`: rate-match status, achieved reductions, selected DP tolerance, timings,
-  adaptive fallback/rejection context, errors, and all relevant deterministic configuration.
-- `geometries.csv`: original and actual output WKTs plus match/fallback context for safe visualization,
-  kept separate to avoid repeating large WKT in every metric row.
+Стабільні ідентифікатори формуються на основі порядкового номера запису у вхідному файлі (починаючи з 1) та перших 12 шістнадцяткових символів SHA-256 від WKT.
 
-Abridged output from the included 40% example (runtime columns omitted because they vary):
+Результатом виконання є три файли:
+
+**`algorithm_metrics.csv`**
+
+Містить один рядок для кожної комбінації вхідної геометрії, цільового відсотка та алгоритму (`original`, `adaptive`, `douglas_peucker`). Непридатні для конкретного випадку значення позначаються як `N/A`. Також зберігаються дані про кількість спроб адаптивного алгоритму, використання резервного механізму та відхилені кандидати.
+
+**`paired_comparisons.csv`**
+
+Містить статус відповідності результатів, фактичні відсотки спрощення, вибране порогове значення DP, час виконання, інформацію про резервний механізм та відхилені результати адаптивного алгоритму, помилки й усі важливі детерміновані параметри конфігурації.
+
+**`geometries.csv`**
+
+Містить початкові WKT та фактичні результати обох алгоритмів, а також інформацію про відповідність і використання резервного механізму. Геометрії зберігаються окремо, щоб уникнути дублювання великих WKT у кожному рядку таблиці метрик.
+
+Скорочений результат прикладу з цільовим спрощенням 40% (стовпці часу виконання не наведено, оскільки їхні значення змінюються):
 
 ```csv
 input_id,target_reduction_percent,matched,achieved_reduction_difference_percent,adaptive_actual_reduction_percent,dp_actual_reduction_percent,selected_dp_tolerance
@@ -201,95 +282,105 @@ record-00001-5e7a8ad36a2c,40.0,true,0.0,33.333333333333336,33.333333333333336,0.
 record-00002-adaf7f2c7cfd,40.0,true,0.0,23.076923076923077,23.076923076923077,1.0001534478354357
 ```
 
-### Metric definitions
+## Визначення метрик
 
-All distances, lengths, tolerances, and areas use the planar input coordinate units. WKT contains no
-CRS. In particular, `wkt_examples.txt` contains EPSG:4326 longitude/latitude coordinates, so distance
-values are in degrees and areas in square degrees; they are not geodesic measurements.
+Усі відстані, довжини, допуски та площі використовують планарні одиниці вхідних координат.
 
-| Metric | Definition / limitation |
+WKT не містить інформації про CRS. Зокрема, файл `wkt_examples.txt` містить координати довготи та широти в системі EPSG:4326. Тому відстані вимірюються в градусах, а площі — у квадратних градусах. Це не геодезичні вимірювання.
+
+| Метрика | Визначення / обмеження |
 |---|---|
-| vertices | JTS `getNumPoints`; ring-closing coordinates are included |
-| removed vertices / reduction | `originalCount - outputCount`; percentage divides by original count, or 0 for an empty original |
-| length difference | absolute `|outputLength-originalLength|`; relative value divides by absolute original length and is `N/A` at zero |
-| area difference | same definition using JTS planar area; only for polygonal geometries |
-| symmetric Hausdorff | JTS densified discrete symmetric Hausdorff distance; polygon boundaries are compared, with densification fraction 0.25 by default |
-| mean geometric deviation | symmetric arithmetic mean of nearest-linework distances; each segment is sampled uniformly (two samples per segment by default), in both original→output and output→original directions |
-| maximum removed-vertex deviation | maximum perpendicular distance from an omitted input vertex to its corresponding replacement output segment; `N/A` if part structure/order or input-vertex correspondence cannot be established reliably |
-| symmetric difference area | JTS polygon overlay area of `original △ output`; only when both values are valid polygonal geometries |
-| structural diagnostics | validity, type/component/hole preservation, input-vertex-only output, open-line endpoints, and ring closure |
+| `vertices` | Кількість точок за методом JTS `getNumPoints`; координати замикання кілець також враховуються |
+| `removed vertices / reduction` | Кількість видалених вершин: `originalCount - outputCount`; відсоток обчислюється від початкової кількості вершин або дорівнює 0 для порожньої початкової геометрії |
+| `length difference` | Абсолютна різниця довжин між початковою та спрощеною геометріями |
+| `area difference` | Аналогічне визначення для площі за планарною площею JTS; застосовується лише до полігональних геометрій |
+| `symmetric Hausdorff` | Дискретна симетрична відстань Гаусдорфа за JTS із ущільненням вибірки; межі полігонів порівнюються з коефіцієнтом ущільнення 0.25 за замовчуванням |
+| `mean geometric deviation` | Симетричне середнє арифметичне відстаней до найближчих лінійних елементів; кожен сегмент рівномірно вибірково дискретизується (за замовчуванням дві точки на сегмент) в обох напрямках: від початкової геометрії до вихідної та навпаки |
+| `maximum removed-vertex deviation` | Максимальна перпендикулярна відстань від видаленої вхідної вершини до відповідного вихідного сегмента, який її замінює. Значення `N/A` повертається, якщо структуру частин, порядок або відповідність початкових вершин неможливо надійно встановити |
+| `symmetric difference area` | Площа симетричної різниці полігонів за допомогою операції накладання JTS; застосовується лише тоді, коли обидва значення є валідними полігональними геометріями |
+| `structural diagnostics` | Діагностика валідності, збереження типу, кількості компонентів і внутрішніх контурів, використання лише вхідних вершин, збереження кінцевих точок відкритих ліній та замикання кілець |
 
-Hausdorff, mean deviation, removed-vertex deviation, length, and area describe different aspects of
-quality; no single metric is treated as a complete shape-preservation measure. Discrete Hausdorff and
-sampled mean deviation are approximations controlled by benchmark configuration. Overlay failures are
-reported as metric warnings rather than changing algorithm output.
+Відстань Гаусдорфа, середнє геометричне відхилення, відхилення видалених вершин, довжина та площа описують різні аспекти якості. Жодна окрема метрика не розглядається як повноцінна міра збереження форми.
 
-### Visual inspection
+Дискретна відстань Гаусдорфа та вибіркове середнє відхилення є наближеними значеннями, точність яких залежить від конфігурації тестування.
 
-`visualize_benchmark.py` reads an actual row from `geometries.csv`, overlays all three geometries, and
-marks original vertices removed by each method.
+Помилки операцій накладання геометрій фіксуються як попередження метрик і не впливають на результати роботи алгоритмів.
+
+## Візуальний аналіз
+
+Скрипт `visualize_benchmark.py` читає фактичний запис із `geometries.csv`, відображає всі три геометрії на одному графіку та позначає початкові вершини, видалені кожним із методів.
+
+Встановлення залежностей:
+
+```bash
+python -m pip install matplotlib shapely
+```
+
+Приклад запуску:
 
 ```powershell
-python -m pip install matplotlib shapely
 python visualize_benchmark.py benchmark-results/geometries.csv `
   --input-id record-00001-5e7a8ad36a2c --target 40 --output comparison.png
 ```
 
-Omit `--output` for an interactive window. By default the script refuses unmatched or adaptive-fallback
-rows; pass `--allow-unmatched` only for diagnostic inspection. Removed points are matched by part and
-coordinate occurrence, so shared multipart coordinates do not hide removals. The script does not
-generate or substitute geometries.
+Якщо параметр `--output` не вказано, відкривається інтерактивне вікно.
 
-## Selected OSM showcase cases
+За замовчуванням скрипт відмовляється візуалізувати результати без відповідності (`unmatched`) або результати з використанням резервного механізму адаптивного алгоритму. Для діагностичного аналізу таких результатів можна передати параметр `--allow-unmatched`.
 
-`wkt_best_examples.txt` contains three real OSM-derived geometries selected from the fixed
-`wkt_examples.txt` population. The selection was performed only after benchmarking all 61 records at
-targets `10,25,40,50,70,90`. The frozen eligibility rule required matched achieved reductions, valid
-and structurally preserved output, no adaptive fallback/errors/warnings, at least 5% lower adaptive
-Hausdorff and mean deviation, and no worse geometry-specific length/area guards. At most one target was
-selected per input. `select_best_examples.py` implements the rule, and
-`wkt_best_examples_selection.csv` records the measurements and source groups.
+Видалені точки визначаються за частиною геометрії та порядком входження координат. Це дозволяє коректно враховувати спільні координати в багатокомпонентних геометріях.
 
-Run all three at the two required target levels:
+Скрипт не генерує та не підміняє геометрії — він лише візуалізує фактичні результати роботи алгоритмів.
+
+## Відібрані приклади на основі OSM
+
+Файл `wkt_best_examples.txt` містить три реальні геометрії, отримані з OpenStreetMap (OSM) та відібрані з фіксованої вибірки `wkt_examples.txt`.
+
+Відбір виконувався лише після тестування всіх 61 запису для цільових відсотків спрощення `10`, `25`, `40`, `50`, `70` та `90`.
+
+Заздалегідь визначене правило відбору вимагало:
+- відповідності фактичних відсотків спрощення;
+- валідності та збереження структури вихідної геометрії;
+- відсутності резервного повернення, помилок і попереджень адаптивного алгоритму;
+- щонайменше на 5% меншої відстані Гаусдорфа та середнього геометричного відхилення для адаптивного алгоритму;
+- відсутності погіршення геометрично залежних обмежень для довжини та площі.
+
+Для кожної вхідної геометрії вибиралося не більше одного цільового відсотка спрощення.
+
+Скрипт `select_best_examples.py` реалізує це правило, а файл `wkt_best_examples_selection.csv` містить результати вимірювань і групи вихідних даних.
+
+Запуск усіх трьох прикладів із двома обов'язковими рівнями спрощення:
 
 ```powershell
 mvn -q exec:java "-Dexec.mainClass=com.adaptive.simplifier.benchmark.BenchmarkCli" `
   "-Dexec.args=batch wkt_best_examples.txt best-example-results 10,40"
 ```
 
-Inspect these exact rows:
+Для аналізу необхідно перевірити такі записи:
 
-| File record | OSM source group | Target | Result ID | Measured result |
-|---|---|---:|---|---|
-| 1 | Lviv railway lines | 40% | `record-00001-aae85b5057cf` | both reduced 40.23%; adaptive Hausdorff 87.75% lower and mean deviation 44.55% lower |
-| 2 | Lviv city areas | 10% | `record-00002-3402aa2f3892` | both reduced 10.34%; adaptive Hausdorff 32.38% lower, mean deviation 31.78% lower, and polygon area guards were better |
-| 3 | Amsterdam waterways | 40% | `record-00003-57bddba92499` | both reduced 38.46%; adaptive Hausdorff 44.38% lower and mean deviation 27.84% lower |
+| Запис у файлі | Група джерела OSM | Цільове спрощення | Ідентифікатор результату | Виміряний результат |
+|---|---|---|---|---|
+| 1 | Залізничні колії Львова | 40% | `record-00001-aae85b5057cf` | Обидва алгоритми досягли 40.23%; відстань Гаусдорфа адаптивного алгоритму менша на 87.75%, середнє відхилення — на 44.55% |
+| 2 | Міські території Львова | 10% | `record-00002-3402aa2f3892` | Обидва алгоритми досягли 10.34%; відстань Гаусдорфа адаптивного алгоритму менша на 32.38%, середнє відхилення — на 31.78%; обмеження для площі полігона також показали кращі результати |
+| 3 | Водні шляхи Амстердама | 40% | `record-00003-57bddba92499` | Обидва алгоритми досягли 38.46%; відстань Гаусдорфа адаптивного алгоритму менша на 44.38%, середнє відхилення — на 27.84% |
 
-Visualize them with:
+Візуалізація результатів:
 
-```powershell
+```bash
 python visualize_benchmark.py best-example-results/geometries.csv --input-id record-00001-aae85b5057cf --target 40 --output best-1.png
+
 python visualize_benchmark.py best-example-results/geometries.csv --input-id record-00002-3402aa2f3892 --target 10 --output best-2.png
+
 python visualize_benchmark.py best-example-results/geometries.csv --input-id record-00003-57bddba92499 --target 40 --output best-3.png
 ```
 
-The supported conclusion is: **for these three selected input-target pairs, adaptive simplification
-had lower measured error under the stated metrics at equal achieved vertex reduction.** They are
-outcome-selected showcases, so they do not establish that adaptive simplification is generally better
-than Douglas–Peucker. General superiority requires reporting the full benchmark population, including
-wins, losses, unmatched rows, and effect-size distributions.
+Обґрунтований висновок: для цих трьох відібраних пар «вхідна геометрія — цільовий відсоток» адаптивний алгоритм забезпечив меншу виміряну похибку за визначеними метриками за однакового фактичного скорочення кількості вершин.
 
-To reproduce selection after rerunning the full benchmark:
+Однак ці приклади були відібрані за результатами тестування, тому вони не доводять загальну перевагу адаптивного спрощення над алгоритмом Дугласа — Пекера.
 
-```powershell
+Для підтвердження загальної переваги необхідно аналізувати всю тестову вибірку, включно з випадками перемоги обох алгоритмів, програшами, результатами без відповідності та розподілами величин відмінностей.
+
+Для повторного виконання відбору після нового повного тестування:
+
+```bash
 python select_best_examples.py benchmark-results
 ```
-
-## Known limitations
-
-- Weights, window sizes, and the multiplier spread are heuristic defaults and have not been calibrated.
-- Box counting samples segments, so cell counts are approximate.
-- Polygons in a `MULTIPOLYGON` and adjacent features are simplified independently. Shared boundaries
-  are not kept coherent. Overlaps inside one `MULTIPOLYGON` are caught by validation, which triggers
-  a retry.
-- The Douglas–Peucker pass is O(n²) in the worst case.
